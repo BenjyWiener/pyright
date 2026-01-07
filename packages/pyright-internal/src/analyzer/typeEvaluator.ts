@@ -231,6 +231,7 @@ import {
     ClassTypeFlags,
     combineTypes,
     DataClassBehaviors,
+    DeferredOverloadedTypeIndexType,
     EnumLiteral,
     findSubtype,
     FunctionParam,
@@ -242,6 +243,7 @@ import {
     isAnyOrUnknown,
     isClass,
     isClassInstance,
+    isDeferredOverloadedTypeIndex,
     isFunction,
     isFunctionOrOverloaded,
     isInstantiableClass,
@@ -265,6 +267,7 @@ import {
     ModuleType,
     NeverType,
     OverloadedType,
+    OverloadedTypeDefinition,
     ParamSpecType,
     removeFromUnion,
     removeUnbound,
@@ -1486,6 +1489,10 @@ export function createTypeEvaluator(
             return;
         }
 
+        if (isDeferredOverloadedTypeIndex(typeResult.type)) {
+            return;
+        }
+
         if ((flags & EvalFlags.NoTypeVarTuple) !== 0) {
             if (isTypeVarTuple(typeResult.type) && !typeResult.type.priv.isInUnion) {
                 addDiagnostic(DiagnosticRule.reportInvalidTypeForm, LocMessage.typeVarTupleContext(), node);
@@ -1987,7 +1994,8 @@ export function createTypeEvaluator(
             case TypeCategory.Unbound:
             case TypeCategory.Unknown:
             case TypeCategory.Any:
-            case TypeCategory.Never: {
+            case TypeCategory.Never:
+            case TypeCategory.DeferredOverloadedTypeIndex: {
                 return true;
             }
 
@@ -2108,7 +2116,8 @@ export function createTypeEvaluator(
             case TypeCategory.Module:
             case TypeCategory.TypeVar:
             case TypeCategory.Never:
-            case TypeCategory.Any: {
+            case TypeCategory.Any:
+            case TypeCategory.DeferredOverloadedTypeIndex: {
                 return true;
             }
 
@@ -6133,6 +6142,10 @@ export function createTypeEvaluator(
                 break;
             }
 
+            case TypeCategory.DeferredOverloadedTypeIndex: {
+                break;
+            }
+
             default:
                 assertNever(baseType);
         }
@@ -7680,6 +7693,52 @@ export function createTypeEvaluator(
                     };
                 }
             }
+        }
+
+        // Handle the case where an OverloadedType is being specialized.
+        if (isClass(baseTypeResult.type) && ClassType.isOverloadedTypeClass(baseTypeResult.type)) {
+            // console.debug(`Index: ${baseTypeResult.type.shared.name}[`);
+            const overloadedTypeDef = baseTypeResult.type.shared.overloadedTypeDef!;
+            const args = getTypeArgs(node, flags);
+
+            const validateCall = (argTypes: Type[]): Type => {
+                const constraints = new ConstraintTracker();
+                const callResult = validateOverloadedArgTypes(
+                    node,
+                    argTypes.map((argType) => {
+                        return {
+                            argCategory: ArgCategory.Simple,
+                            typeResult: {
+                                type: convertToInstance(argType),
+                            },
+                        };
+                    }),
+                    {
+                        type: OverloadedTypeDefinition.getOverloads(overloadedTypeDef),
+                    },
+                    constraints,
+                    undefined,
+                    undefined
+                );
+
+                if (callResult.returnType === undefined) {
+                    return UnknownType.create();
+                }
+
+                return solveAndApplyConstraints(callResult.returnType, constraints);
+            };
+
+            if (args.some((arg) => requiresSpecialization(arg.type))) {
+                return {
+                    type: DeferredOverloadedTypeIndexType.create(
+                        baseTypeResult.type,
+                        args.map((arg) => arg.type),
+                        validateCall
+                    ),
+                };
+            }
+
+            return { type: validateCall(args.map((arg) => arg.type)) };
         }
 
         if (isTypeVar(baseTypeResult.type) && isTypeAliasPlaceholder(baseTypeResult.type)) {
@@ -17665,6 +17724,11 @@ export function createTypeEvaluator(
                                 }
                             }
 
+                            // If the class directly derives from OverloadedType, it is considered an OverloadedType.
+                            if (ClassType.isBuiltIn(argType, 'OverloadedType')) {
+                                classType.shared.flags |= ClassTypeFlags.OverloadedTypeClass | ClassTypeFlags.Final;
+                            }
+
                             // Validate that the class isn't deriving from itself, creating a
                             // circular dependency.
                             if (derivesFromClassRecursive(argType, classType, /* ignoreUnknown */ true)) {
@@ -18273,6 +18337,26 @@ export function createTypeEvaluator(
                         synthesizeMethods();
                     };
                 }
+            }
+
+            // Synthesize overloaded method for OverloadedType classes.
+            if (ClassType.isOverloadedTypeClass(classType)) {
+                classType.shared.overloadedTypeDef = {
+                    makeOverloads: () =>
+                        OverloadedType.create(
+                            (classType.shared.declaration as ClassDeclaration).node.d.suite.d.statements
+                                .map((stmt) => {
+                                    if (stmt.nodeType === ParseNodeType.Function) {
+                                        const funcType = getTypeOfFunctionPredecorated(stmt);
+                                        funcType.shared.flags |= FunctionTypeFlags.StaticMethod;
+                                        return funcType;
+                                    }
+                                    return null;
+                                })
+                                .filter((node) => node !== null)
+                        ),
+                };
+                classType.shared.fields = new Map<string, Symbol>();
             }
 
             // Build a complete list of all slots names defined by the class hierarchy.

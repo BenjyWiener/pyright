@@ -12,7 +12,9 @@ import { assert, assertNever } from '../common/debug';
 import {
     AnyType,
     ClassType,
+    DeferredOverloadedTypeIndexType,
     FunctionType,
+    maxTypeRecursionCount,
     ModuleType,
     NeverType,
     OverloadedType,
@@ -22,7 +24,6 @@ import {
     UnboundType,
     UnionType,
     UnknownType,
-    maxTypeRecursionCount,
 } from './types';
 
 export class TypeWalker {
@@ -93,6 +94,10 @@ export class TypeWalker {
 
             case TypeCategory.TypeVar:
                 this.visitTypeVar(type);
+                break;
+
+            case TypeCategory.DeferredOverloadedTypeIndex:
+                this.visitDeferredOverloadedTypeIndex(type);
                 break;
 
             default:
@@ -200,5 +205,9 @@ export class TypeWalker {
 
     visitTypeVar(type: TypeVarType): void {
         // Nothing to do.
+    }
+
+    visitDeferredOverloadedTypeIndex(type: DeferredOverloadedTypeIndexType): void {
+        // Nothing to do?
     }
 }

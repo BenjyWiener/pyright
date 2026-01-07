@@ -19,6 +19,7 @@ import {
     ClassType,
     ClassTypeFlags,
     combineTypes,
+    DeferredOverloadedTypeIndexType,
     findSubtype,
     FunctionParam,
     FunctionParamFlags,
@@ -28,6 +29,7 @@ import {
     isAnyOrUnknown,
     isClass,
     isClassInstance,
+    isDeferredOverloadedTypeIndex,
     isFunction,
     isFunctionOrOverloaded,
     isInstantiableClass,
@@ -953,6 +955,7 @@ export function addConditionToType<T extends Type>(
         case TypeCategory.Never:
         case TypeCategory.Module:
         case TypeCategory.TypeVar:
+        case TypeCategory.DeferredOverloadedTypeIndex:
             return type;
 
         case TypeCategory.Function:
@@ -981,6 +984,7 @@ export function getTypeCondition(type: Type): TypeCondition[] | undefined {
         case TypeCategory.TypeVar:
         case TypeCategory.Overloaded:
         case TypeCategory.Union:
+        case TypeCategory.DeferredOverloadedTypeIndex:
             return undefined;
 
         case TypeCategory.Class:
@@ -3027,6 +3031,10 @@ function _requiresSpecialization(type: Type, options?: RequiresSpecializationOpt
             return type.priv.subtypes.some((subtype) => requiresSpecialization(subtype, options, recursionCount));
         }
 
+        case TypeCategory.DeferredOverloadedTypeIndex: {
+            return true;
+        }
+
         case TypeCategory.TypeVar: {
             // Most TypeVar types need to be specialized.
             if (!type.shared.recursiveAlias) {
@@ -3628,6 +3636,12 @@ export class TypeVarTransformer {
             return requiresUpdate ? OverloadedType.create(newOverloads, newImpl) : type;
         }
 
+        if (isDeferredOverloadedTypeIndex(type)) {
+            // console.debug('applying transforms to:');
+            // console.debug(printType(type, 0, (t) => t));
+            return this.transformDeferredOverloadedTypeIndex(type, recursionCount);
+        }
+
         return type;
     }
 
@@ -3990,6 +4004,25 @@ export class TypeVarTransformer {
 
             return newFunctionType;
         });
+    }
+
+    transformDeferredOverloadedTypeIndex(sourceType: DeferredOverloadedTypeIndexType, recursionCount: number): Type {
+        const newArgs = sourceType.shared.argTypes.map((arg) => this.apply(arg, recursionCount));
+        // console.debug('new args: [');
+        // newArgs.forEach((arg, i) => {
+        //     console.debug(
+        //         `  ${printType(sourceType.shared.argTypes[i], 0, (t) => t)} -> ${printType(arg, 0, (t) => t)}`
+        //     );
+        // });
+        // console.debug(']');
+        if (!newArgs.some((arg) => requiresSpecialization(arg))) {
+            return sourceType.priv.validateCall(newArgs);
+        }
+        return DeferredOverloadedTypeIndexType.create(
+            sourceType.shared.classType,
+            newArgs,
+            sourceType.priv.validateCall
+        );
     }
 
     private _isTypeVarScopePending(typeVarScopeId: TypeVarScopeId | undefined) {

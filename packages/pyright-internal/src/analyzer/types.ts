@@ -44,6 +44,9 @@ export const enum TypeCategory {
 
     // Type variable
     TypeVar,
+
+    // Deferred recursive overloaded type index
+    DeferredOverloadedTypeIndex,
 }
 
 export const enum TypeFlags {
@@ -72,7 +75,8 @@ export type UnionableType =
     | OverloadedType
     | ClassType
     | ModuleType
-    | TypeVarType;
+    | TypeVarType
+    | DeferredOverloadedTypeIndexType;
 
 export type Type = UnionableType | NeverType | UnionType;
 
@@ -670,6 +674,9 @@ export const enum ClassTypeFlags {
     // This class is rejected when used as the second argument to
     // an isinstance or issubclass call.
     IllegalIsinstanceClass = 1 << 24,
+
+    // This class in an OverloadedType definition.
+    OverloadedTypeClass = 1 << 25,
 }
 
 export interface DataClassBehaviors {
@@ -705,6 +712,7 @@ interface ClassDetailsShared {
     dataClassBehaviors?: DataClassBehaviors | undefined;
     namedTupleEntries?: Set<string> | undefined;
     typedDictEntries?: TypedDictEntries | undefined;
+    overloadedTypeDef?: OverloadedTypeDefinition | undefined;
     typedDictExtraItemsExpr?: ExpressionNode | undefined;
     localSlotsNames?: string[];
 
@@ -1263,6 +1271,10 @@ export namespace ClassType {
 
     export function isPseudoGenericClass(classType: ClassType) {
         return !!(classType.shared.flags & ClassTypeFlags.PseudoGenericClass);
+    }
+
+    export function isOverloadedTypeClass(classType: ClassType) {
+        return !!(classType.shared.flags & ClassTypeFlags.OverloadedTypeClass);
     }
 
     export function getDataClassEntries(classType: ClassType): DataClassEntry[] {
@@ -3164,6 +3176,52 @@ export namespace TypeVarType {
     }
 }
 
+export interface OverloadedTypeDefinition {
+    makeOverloads: () => OverloadedType;
+    overloads?: OverloadedType | undefined;
+}
+
+export namespace OverloadedTypeDefinition {
+    export function getOverloads(overloadedTypeDefinition: OverloadedTypeDefinition): OverloadedType {
+        if (overloadedTypeDefinition.overloads === undefined) {
+            overloadedTypeDefinition.overloads = overloadedTypeDefinition.makeOverloads();
+        }
+        return overloadedTypeDefinition.overloads;
+    }
+}
+
+export interface DeferredOverloadedTypeIndexType extends TypeBase<TypeCategory.DeferredOverloadedTypeIndex> {
+    shared: {
+        classType: ClassType; // & { shared: { overloadedTypeDef: OverloadedTypeDefinition } };
+        argTypes: Type[];
+    };
+    priv: {
+        validateCall: (argTypes: Type[]) => Type;
+    };
+}
+
+export namespace DeferredOverloadedTypeIndexType {
+    export function create(
+        classType: ClassType,
+        argTypes: Type[],
+        validateCall: (argTypes: Type[]) => Type
+    ): DeferredOverloadedTypeIndexType {
+        return {
+            category: TypeCategory.DeferredOverloadedTypeIndex,
+            flags: TypeFlags.Instance,
+            props: undefined,
+            cached: undefined,
+            shared: {
+                classType,
+                argTypes,
+            },
+            priv: {
+                validateCall,
+            },
+        };
+    }
+}
+
 export function isNever(type: Type): type is NeverType {
     return type.category === TypeCategory.Never;
 }
@@ -3292,6 +3350,10 @@ export function isMethodType(type: FunctionType | OverloadedType): boolean {
     // bound to class or object and is therefore a MethodType rather
     // a FunctionType.
     return !!funcType.priv.strippedFirstParamType;
+}
+
+export function isDeferredOverloadedTypeIndex(type: Type): type is DeferredOverloadedTypeIndexType {
+    return type.category === TypeCategory.DeferredOverloadedTypeIndex;
 }
 
 export function getTypeAliasInfo(type: Type) {

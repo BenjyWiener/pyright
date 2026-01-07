@@ -96,6 +96,11 @@ export function createTracePrinter(roots: Uri[], includeRoots: boolean = false):
                 case TypeCategory.Unknown:
                     return `Unknown ${wrap(type.props?.typeAliasInfo?.shared.fullName)}`;
 
+                case TypeCategory.DeferredOverloadedTypeIndex:
+                    return `DeferredOverloadedTypeIndex ${type.shared.classType.shared.name}[${type.shared.argTypes
+                        .map((arg) => printType(arg))
+                        .join(', ')}]`;
+
                 default:
                     assertNever(type);
             }

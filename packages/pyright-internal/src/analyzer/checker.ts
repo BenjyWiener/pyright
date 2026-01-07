@@ -140,6 +140,7 @@ import {
     EnumLiteral,
     FunctionParam,
     FunctionType,
+    FunctionTypeFlags,
     ModuleType,
     OverloadedType,
     Type,
@@ -7122,6 +7123,10 @@ export class Checker extends ParseTreeWalker {
         const methodName = node.d.name.d.value;
         const isMetaclass = isInstantiableMetaclass(classType);
 
+        if (ClassType.isOverloadedTypeClass(classType)) {
+            functionType.shared.flags |= FunctionTypeFlags.StaticMethod;
+        }
+
         const superCheckMethods = ['__init__', '__init_subclass__', '__enter__', '__exit__'];
         if (superCheckMethods.includes(methodName)) {
             if (
@@ -7316,6 +7321,10 @@ export class Checker extends ParseTreeWalker {
         isCls: boolean
     ) {
         if (node.d.params.length < 1 || functionType.shared.parameters.length < 1) {
+            return;
+        }
+
+        if (ClassType.isOverloadedTypeClass(classType)) {
             return;
         }
 

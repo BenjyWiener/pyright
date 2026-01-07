@@ -658,6 +658,21 @@ function printTypeInternal(
                 const anyType = type;
                 return anyType.priv.isEllipsis ? '...' : 'Any';
             }
+
+            case TypeCategory.DeferredOverloadedTypeIndex: {
+                return `${type.shared.classType.shared.name}[${type.shared.argTypes
+                    .map((arg) =>
+                        printTypeInternal(
+                            convertToInstance(arg),
+                            printTypeFlags,
+                            returnTypeCallback,
+                            uniqueNameMap,
+                            recursionTypes,
+                            recursionCount
+                        )
+                    )
+                    .join(', ')}]`;
+            }
         }
 
         return '';
